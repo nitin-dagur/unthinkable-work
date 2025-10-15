@@ -1,0 +1,238 @@
+Repository Structure
+ai-customer-support-bot/
+├── README.md
+├── LICENSE
+├── .gitignore
+├── .env.example
+├── package.json
+├── server/
+│ ├── package.json
+│ ├── src/
+│ │ ├── index.js
+│ │ ├── routes/
+│ │ │ └── api.js
+│ │ ├── controllers/
+│ │ │ └── chatController.js
+│ │ ├── services/
+│ │ │ └── llmService.js
+│ │ ├── db/
+│ │ │ └── models.js
+│ │ └── utils/
+│ │ └── sessionStore.js
+│ └── Dockerfile
+├── client/
+│ ├── package.json
+│ ├── src/
+│ │ ├── App.jsx
+│ │ ├── components/
+│ │ │ ├── ChatWindow.jsx
+│ │ │ └── MessageInput.jsx
+│ │ └── styles/
+│ │ └── tailwind.css
+│ └── Dockerfile
+├── infra/
+│ ├── docker-compose.yml
+│ └── k8s/
+│ └── deployment.yaml
+├── prompts/
+│ ├── system_prompts.md
+│ └── demo_conversations.md
+├── tests/
+│ ├── server.test.js
+│ └── e2e.test.js
+└── .github/
+└── workflows/
+└── ci.yml
+
+
+README (quick overview)
+Project purpose
+
+Build a small, production-oriented AI Customer Support Bot which:
+
+Answers FAQ-style questions using an LLM.
+
+Maintains short session context for follow-ups.
+
+Escalates to a "human" simulation when confidence is low.
+
+Exposes a REST API and simple React chat UI.
+
+Tech stack (recommended)
+
+Backend: Node.js + Express
+
+LLM: OpenAI-compatible SDK or any LLM HTTP API
+
+Database: PostgreSQL (or SQLite for local dev) for session storage
+
+Frontend: React + Vite + Tailwind CSS
+
+Auth: optional JWT for session persistence
+
+Containerization: Docker + docker-compose
+
+Setup & local dev
+
+Clone repo
+
+git clone https://github.com/<you>/ai-customer-support-bot.git
+cd ai-customer-support-bot
+
+Copy env and fill values
+
+cp .env.example .env
+# Edit .env: OPENAI_API_KEY, DATABASE_URL, PORT, etc.
+
+Start backend and frontend (using top-level package.json scripts or docker-compose)
+
+# using Docker Compose
+docker-compose up --build
+
+
+# or locally
+cd server && npm install && npm run dev
+cd ../client && npm install && npm run dev
+API Endpoints (suggestion)
+POST /api/chat    -> send user message, returns bot reply and session state
+GET  /api/session/:id  -> fetch session history and metadata
+POST /api/escalate -> mark session for human-handling (simulated)
+Example: POST /api/chat
+
+Request body
+
+{
+  "sessionId": "string | optional",
+  "userId": "string | optional",
+  "message": "How do I reset my password?"
+}
+
+Response
+
+{
+  "reply": "Sure — to reset your password...",
+  "sessionId": "uuid",
+  "confidence": 0.82,
+  "escalate": false
+}
+Database model (simple)
+
+Database model (simple)
+
+sessions
+
+id (uuid)
+
+user_id (string)
+
+created_at (timestamp)
+
+last_active (timestamp)
+
+metadata (json)
+
+messages
+
+id (uuid)
+
+session_id (fk)
+
+role (user|assistant|system)
+
+text (text)
+
+created_at (timestamp)
+
+metadata (json, e.g. confidence)
+
+LLM integration patterns
+
+System prompt: set assistant role and global instructions.
+
+Context windowing: keep last N messages or a token-based sliding window.
+
+Rerank/verification: after model reply, run a cheap heuristic to compute confidence. If below threshold, escalate.
+
+Tooling: you can optionally call specialized tools (FAQ DB, knowledge base search) before answering.
+
+See /prompts/system_prompts.md for ready-to-use prompts.
+
+Prompt examples (short)
+
+System prompt
+
+You are the AI Customer Support Assistant for ExampleCorp. Always be concise, polite, and provide step-by-step troubleshooting instructions when relevant. If you do not know an answer, say "I don't have that information" and offer to escalate.
+
+User-message + context
+
+[System prompt]
+Assistant: "How can I help you today?"
+User: "My order hasn't arrived."
+
+Escalation heuristic (example)
+
+If model confidence < 0.6 or user explicitly requests human, set escalate = true.
+
+Sample server snippet (Express + pseudo-LLM)
+// server/src/index.js
+import express from 'express';
+import bodyParser from 'body-parser';
+import chatRouter from './routes/api.js';
+
+
+const app = express();
+app.use(bodyParser.json());
+app.use('/api', chatRouter);
+
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`Server listening ${PORT}`));
+// server/src/services/llmService.js
+export async function askLLM(messages, opts = {}) {
+  // messages: [{role, content}, ...]
+  // call to external LLM like OpenAI or other provider
+  // return { text, confidence }
+}
+// server/src/controllers/chatController.js
+import { askLLM } from '../services/llmService.js';
+import { appendMessage, getSession } from '../db/models.js';
+
+
+export async function chatHandler(req, res) {
+  const { sessionId, message } = req.body;
+  const session = await getSession(sessionId);
+  // build prompt with context
+  const messages = session ? session.messages.slice(-10) : [];
+  messages.push({ role: 'user', content: message });
+  const { text, confidence } = await askLLM(messages);
+  // save messages, update session
+  await appendMessage(sessionId, 'assistant', text, { confidence });
+  res.json({ reply: text, sessionId: sessionId || 'new-uuid', confidence });
+}
+Frontend quick-start (React)
+
+A minimal chat UI with ChatWindow and MessageInput components.
+
+Use fetch/axios to hit POST /api/chat and append replies to local state.
+
+Tests
+
+Unit: LLM service wrapper (mock API), controllers, DB models
+
+Integration: start server with test DB and exercise chat flows
+
+E2E: Playwright / Cypress to run through the chat UI and simulate escalation
+
+CI (GitHub Actions) — ci.yml
+
+install node, run npm test, run lint
+
+(optional) build docker images and push to registry on tags
+
+Docker & deployment hints
+
+Multi-stage Dockerfiles for both server and client
+
+Use docker-compose to run Postgres + server + client locally
+
+For production, push separate images and deploy to a container service (Heroku, Render, AWS ECS, or Kubernetes)
